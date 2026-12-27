@@ -1,4 +1,4 @@
-# HoriCrack: tests on every push and pull request; a tag `launcher@1.2.3` builds the
+﻿# HoriCrack: tests on every push and pull request; a tag `launcher@1.2.3` builds the
 # launcher for Windows (x64 with its installer, and ARM64), Linux and macOS, publishes SHA256SUMS
 # and a GitHub release, which launchers already installed update themselves from.
 name: launcher
@@ -34,7 +34,7 @@ jobs:
         with:
           workspaces: launcher
       - name: Libraries GPUI links to
-        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
+        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev
       - run: cargo test --release --locked
 
   build:
@@ -90,7 +90,7 @@ jobs:
           key: ${{ matrix.name }}
       - name: Linux libraries GPUI links to
         if: runner.os == 'Linux'
-        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
+        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev
       - name: Metal shaders at run time without the Metal toolchain
         if: runner.os == 'macOS'
         run: |
@@ -166,3 +166,4 @@ jobs:
             install.sh
           make_latest: true
           generate_release_notes: true
+
