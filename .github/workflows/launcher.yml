@@ -1,4 +1,4 @@
-﻿# HoriCrack: tests on every push and pull request; a tag `launcher@1.2.3` builds the
+# HoriCrack: tests on every push and pull request; a tag `launcher@1.2.3` builds the
 # launcher for Windows (x64 with its installer, and ARM64), Linux and macOS, publishes SHA256SUMS
 # and a GitHub release, which launchers already installed update themselves from.
 name: launcher
@@ -166,4 +166,3 @@ jobs:
             install.sh
           make_latest: true
           generate_release_notes: true
-
