@@ -573,8 +573,7 @@ fn install(staged: &Staged) -> Result<(), String> {
     let target = backend::update_target();
     let installed = backend::installed_launcher_version(&target);
     let Some(staged) = still_wanted(installed.as_deref(), staged, || {
-        let snapshot = crate::dist::snapshot()?;
-        backend::offered_stage(&snapshot, &work, staged, &backend::own_tag())
+        backend::offered_stage(&work, staged, &backend::own_tag())
             .map_err(|why| format!("{} was not installed: {why}", staged.tag))
     })?
     else {
@@ -687,71 +686,28 @@ mod tests {
     }
 
     #[test]
-    fn a_staged_update_the_list_no_longer_offers_is_not_installed() {
-        use horizon_release_sign::{sha256_hex, sums_file, SIGNATURE, SUMS};
-        let Some(asset) = backend::launcher_asset() else {
-            return;
-        };
-        const TAG: &str = "launcher@9.0.0";
-        let (keys, rotated) = (
-            crate::dist::tests::Keys::new(),
-            crate::dist::tests::Keys::new(),
-        );
-        let sums = sums_file(&[(asset.into(), sha256_hex(b"launcher"))]);
-        let tags = |sha256: String| {
-            serde_json::json!([{
-                "tag": TAG, "title": "", "sums": sha256_hex(sums.as_bytes()),
-                "files": [{"name": asset, "sha256": sha256, "size": 8}]
-            }])
-        };
+    fn a_staged_update_that_is_not_newer_or_not_from_a_stage_is_not_installed() {
         let work = tempfile::tempdir().unwrap();
-        let stage = backend::new_stage_folder(work.path()).unwrap();
-        fs::write(stage.join(SUMS), &sums).unwrap();
-        fs::write(
-            stage.join(SIGNATURE),
-            keys.launcher.sign(TAG, sums.as_bytes()),
-        )
-        .unwrap();
         let staged = Staged {
-            tag: TAG.into(),
-            payload: stage.join("download.tar.gz"),
-            // What started the handoff says nothing: the pin does.
+            tag: "launcher@9.0.0".into(),
+            payload: work.path().join("not-a-stage").join("download.tar.gz"),
             sha256: "a".repeat(64),
         };
-        let check = |snapshot, staged: &Staged, own: &str| {
-            backend::offered_stage(&snapshot, work.path(), staged, own)
+        assert!(backend::offered_stage(work.path(), &staged, "launcher@0.1.0").is_err());
+        let stage = backend::new_stage_folder(work.path()).unwrap();
+        let staged = Staged {
+            payload: stage.join("download.tar.gz"),
+            ..staged
         };
-        let pinned = keys.snapshot(tags(sha256_hex(b"launcher")));
-        let ok = check(pinned, &staged, "launcher@0.1.0").unwrap();
-        assert_eq!(ok.sha256, sha256_hex(b"launcher"));
-        // The launcher key was rotated after staging: the same pins, another launcher key.
-        let refused = check(
-            rotated.snapshot(tags(sha256_hex(b"launcher"))),
-            &staged,
-            "launcher@0.1.0",
-        );
-        assert!(refused.is_err());
-        // The list now pins other bytes, or no longer names it; or it isn't newer than this one.
-        assert!(check(
-            keys.snapshot(tags("b".repeat(64))),
-            &staged,
-            "launcher@0.1.0"
-        )
-        .is_err());
-        assert!(check(
-            keys.snapshot(serde_json::json!([])),
-            &staged,
-            "launcher@0.1.0"
-        )
-        .is_err());
-        let pinned = || keys.snapshot(tags(sha256_hex(b"launcher")));
-        assert!(check(pinned(), &staged, TAG).is_err());
-        // A payload outside a stage this launcher made.
-        let elsewhere = Staged {
-            payload: work.path().join("download.tar.gz"),
-            ..staged.clone()
+        // Not newer than this launcher: refused before any network check.
+        assert!(backend::offered_stage(work.path(), &staged, "launcher@9.0.0").is_err());
+        assert!(backend::offered_stage(work.path(), &staged, "launcher@9.1.0").is_err());
+        // A game tag is not a launcher update.
+        let game = Staged {
+            tag: "v2026.12.25".into(),
+            ..staged
         };
-        assert!(check(pinned(), &elsewhere, "launcher@0.1.0").is_err());
+        assert!(backend::offered_stage(work.path(), &game, "launcher@0.1.0").is_err());
     }
 
     /// A failure is shown to the launcher it failed to replace, and not to one already at that

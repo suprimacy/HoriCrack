@@ -70,6 +70,8 @@ pub struct Release {
 }
 
 pub mod api_fallback;
+#[path = "github_update.rs"]
+mod github_update;
 mod look_settings;
 mod play_log;
 mod play_step_log;
@@ -800,7 +802,7 @@ pub(crate) fn parse_releases(
     out
 }
 
-fn is_launcher_tag(tag: &str) -> bool {
+pub(crate) fn is_launcher_tag(tag: &str) -> bool {
     launcher_version(tag).is_some()
 }
 
@@ -862,11 +864,6 @@ fn game_releases_with(
         r.prerelease = r.asset.is_none() || !std::mem::take(&mut current);
     }
     out
-}
-
-/// The launcher releases in `list`.
-fn launcher_releases_in(list: &horizon_release_sign::dist::Releases) -> Vec<Release> {
-    parse_releases(list, launcher_asset(), is_launcher_tag)
 }
 
 /// The newest Horizon release that has a build for this platform.
@@ -4277,13 +4274,18 @@ fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
 pub fn releases_and_updates(
     on_releases: impl FnOnce(Result<Vec<Release>, String>),
 ) -> Result<Updates, String> {
-    releases_and_updates_with(release_list, installed, launcher_releases_in, on_releases)
+    releases_and_updates_with(
+        release_list,
+        installed,
+        github_update::available_releases,
+        on_releases,
+    )
 }
 
 fn releases_and_updates_with(
     load: impl FnOnce() -> Result<crate::dist::Snapshot, String>,
     installed: impl FnOnce() -> Vec<String>,
-    launchers: impl FnOnce(&horizon_release_sign::dist::Releases) -> Vec<Release>,
+    launchers: impl FnOnce() -> Vec<Release>,
     on_releases: impl FnOnce(Result<Vec<Release>, String>),
 ) -> Result<Updates, String> {
     let snapshot = load();
@@ -4305,7 +4307,7 @@ fn releases_and_updates_with(
     on_releases(Ok(releases));
     Ok(Updates {
         horizon,
-        launcher: launcher_update(&launchers(list)),
+        launcher: launcher_update(&launchers()),
     })
 }
 
@@ -5052,16 +5054,12 @@ pub fn stage_update(release: &Release, progress: impl Fn(f32)) -> Result<Option<
         return Ok(None);
     }
     let asset = launcher_asset().unwrap_or_default();
-    let (pinned, proof) =
-        launcher_pinned(&crate::dist::snapshot()?, &release.tag, &own_tag(), asset)?;
+    let (pinned, sums) = github_update::pinned_asset(&release.tag, asset)?;
     let work = update_work_dir();
     remove_abandoned_stages(&work, std::time::SystemTime::now(), process_alive);
     let stage = new_stage_folder(&work)?;
-    // The proof stays with the stage: the handoff checks it again with the roles of its day.
-    let staged = [horizon_release_sign::SUMS, horizon_release_sign::SIGNATURE]
-        .iter()
-        .zip(&proof)
-        .try_for_each(|(name, bytes)| fs::write(stage.join(name), bytes))
+    // The SHA256SUMS stays with the stage: the handoff checks the same pin again from GitHub.
+    let staged = fs::write(stage.join(horizon_release_sign::SUMS), sums)
         .map_err(|e| e.to_string())
         .and_then(|()| fill_stage(&stage, &release.tag, &pinned, &progress));
     if staged.is_err() {
@@ -5070,59 +5068,10 @@ pub fn stage_update(release: &Release, progress: impl Fn(f32)) -> Result<Option<
     staged.map(Some)
 }
 
-/// The launcher archive `asset` of `tag`, as the snapshot offers it ([`offered_launcher`]), with
-/// the `SHA256SUMS` and signature that prove it. Each base's pair is checked together: a wrong
-/// pair gives way to the next base.
-pub(crate) fn launcher_pinned(
-    snapshot: &crate::dist::Snapshot,
-    tag: &str,
-    own: &str,
-    asset: &str,
-) -> Result<(Pinned, [Vec<u8>; 2]), String> {
-    let (entry, file) = offered_launcher(snapshot, tag, own, asset)?;
-    let bases = &snapshot.releases()?.bases;
-    let names = [horizon_release_sign::SUMS, horizon_release_sign::SIGNATURE];
-    let proof = crate::dist::small_set_from(bases, tag, &names, crate::dist::MAX_SUMS, |files| {
-        let [sums, signature] = [&files[0], &files[1]].map(|f| f.clone().unwrap_or_default());
-        let text = String::from_utf8_lossy(&signature);
-        entry.check_launcher_sums(file, &sums, &text, &snapshot.roles)?;
-        Ok([sums, signature])
-    })?
-    .ok_or_else(|| format!("{tag} is on none of Horizon's download hosts."))?;
-    Ok((pinned_file(bases, entry, asset)?, proof))
-}
-
-/// `tag` and its file `asset` when the snapshot offers them as an update for the launcher `own`:
-/// only a strictly newer launcher the list names.
-fn offered_launcher<'a>(
-    snapshot: &'a crate::dist::Snapshot,
-    tag: &str,
-    own: &str,
-    asset: &str,
-) -> Result<
-    (
-        &'a horizon_release_sign::dist::Tag,
-        &'a horizon_release_sign::dist::File,
-    ),
-    String,
-> {
-    let not_offered = || format!("{tag} is not a launcher update Horizon's releases list offers.");
-    if launcher_version(tag).is_none() || compare_launcher_versions(tag, own).is_le() {
-        return Err(not_offered());
-    }
-    let entry = snapshot.releases()?.tag(tag).ok_or_else(not_offered)?;
-    Ok((entry, entry.file(asset).ok_or_else(not_offered)?))
-}
-
-/// `staged` as the handoff's own snapshot still offers it to the launcher `own`: the stage's
-/// `SHA256SUMS` and signature checked again with today's roles, and the archive's SHA-256 taken
-/// from the list's pin, never from whoever started the handoff.
-pub(crate) fn offered_stage(
-    snapshot: &crate::dist::Snapshot,
-    work: &Path,
-    staged: &Staged,
-    own: &str,
-) -> Result<Staged, String> {
+/// `staged` as our GitHub release still offers it to the launcher `own`: its `SHA256SUMS` is
+/// checked again from the same release, and the archive's SHA-256 comes from that pin, never from
+/// whoever started the handoff.
+pub(crate) fn offered_stage(work: &Path, staged: &Staged, own: &str) -> Result<Staged, String> {
     let stage = stage_folder(work, &staged.payload).ok_or_else(|| {
         format!(
             "{} is not a launcher update this launcher downloaded.",
@@ -5130,18 +5079,23 @@ pub(crate) fn offered_stage(
         )
     })?;
     let asset = launcher_asset().unwrap_or_default();
-    let (entry, file) = offered_launcher(snapshot, &staged.tag, own, asset)?;
-    let read = |name| fs::read(stage.join(name)).map_err(|e| e.to_string());
-    let signature = read(horizon_release_sign::SIGNATURE)?;
-    let sums = read(horizon_release_sign::SUMS)?;
-    entry.check_launcher_sums(
-        file,
-        &sums,
-        &String::from_utf8_lossy(&signature),
-        &snapshot.roles,
-    )?;
+    if !github_update::is_launcher_tag(&staged.tag)
+        || compare_launcher_versions(&staged.tag, own).is_le()
+    {
+        return Err(format!(
+            "{} is not a launcher update for {own}.",
+            staged.tag
+        ));
+    }
+    let (_, sums) = github_update::pinned_asset(&staged.tag, asset)?;
+    let saved = fs::read(stage.join(horizon_release_sign::SUMS)).map_err(|e| e.to_string())?;
+    if saved != sums {
+        return Err("The staged update's SHA256SUMS no longer matches the release.".into());
+    }
+    let sha256 = github_update::sha256_in(&sums, asset)
+        .ok_or_else(|| format!("{asset} has no SHA-256 in the release's sums."))?;
     Ok(Staged {
-        sha256: file.sha256.clone(),
+        sha256,
         ..staged.clone()
     })
 }
@@ -5522,61 +5476,6 @@ mod tests {
     }
 
     /// A launcher installs only when its `SHA256SUMS` is the one the list pins and is signed for
-    /// its tag by the launcher keys, and only when it is strictly newer.
-    #[test]
-    fn a_launcher_whose_signed_sums_and_list_pin_disagree_is_refused() {
-        use horizon_release_sign::{sha256_hex, sums_file};
-        const TAG: &str = "launcher@0.3.0";
-        let keys = crate::dist::tests::Keys::new();
-        let asset = "horizon-launcher-linux-x86_64.tar.gz";
-        let sums = sums_file(&[(asset.into(), sha256_hex(b"launcher"))]);
-        let other = sums_file(&[(asset.into(), sha256_hex(b"other"))]);
-        let serve = |sums: &str, signature: String| {
-            crate::dist::tests::serve(vec![
-                (format!("{TAG}/SHA256SUMS"), sums.as_bytes().to_vec()),
-                (format!("{TAG}/SHA256SUMS.sig"), signature.into_bytes()),
-            ])
-        };
-        let snapshot = |pinned: &str, bases: Vec<String>| {
-            let tags = serde_json::json!([{
-                "tag": TAG, "title": TAG, "sums": sha256_hex(pinned.as_bytes()),
-                "files": [{"name": asset, "sha256": sha256_hex(b"launcher"), "size": 8}]
-            }]);
-            keys.snapshot_at(tags, &bases.iter().collect::<Vec<_>>())
-        };
-        let pinned = |snapshot: &crate::dist::Snapshot, own: &str, tag: &str| {
-            launcher_pinned(snapshot, tag, own, asset)
-        };
-        let good = serve(&sums, keys.launcher.sign(TAG, sums.as_bytes()));
-        let listed = snapshot(&sums, vec![good.clone()]);
-        let (ok, proof) = pinned(&listed, "launcher@0.2.0", TAG).unwrap();
-        assert_eq!((ok.sha256, ok.size), (sha256_hex(b"launcher"), Some(8)));
-        assert_eq!(proof[0], sums.as_bytes());
-        // Signed by the launcher key, but not the SHA256SUMS the list pins.
-        let unpinned = serve(&other, keys.launcher.sign(TAG, other.as_bytes()));
-        let at = |pinned_sums: &str, base: &String| snapshot(pinned_sums, vec![base.clone()]);
-        assert!(pinned(&at(&sums, &unpinned), "launcher@0.2.0", TAG).is_err());
-        // The pinned, launcher-signed SHA256SUMS names other bytes for the file than the list.
-        assert!(pinned(&at(&other, &unpinned), "launcher@0.2.0", TAG).is_err());
-        // The pinned SHA256SUMS signed by a key that isn't a launcher key, or for another tag.
-        for signature in [
-            keys.releases.sign(TAG, sums.as_bytes()),
-            keys.launcher.sign("launcher@0.3.1", sums.as_bytes()),
-        ] {
-            let base = serve(&sums, signature);
-            assert!(pinned(&at(&sums, &base), "launcher@0.2.0", TAG).is_err());
-        }
-        // A base whose pair doesn't verify gives way to the next.
-        let both = snapshot(&sums, vec![unpinned, good]);
-        assert!(pinned(&both, "launcher@0.2.0", TAG).is_ok());
-        // Only a strictly newer launcher, and only one the list offers.
-        for own in ["launcher@0.3.0", "launcher@0.4.0"] {
-            assert!(pinned(&listed, own, TAG).is_err(), "{own}");
-        }
-        assert!(pinned(&listed, "launcher@0.2.0", "launcher@0.3.1").is_err());
-    }
-
-    /// A listed build installs only from the `SHA256SUMS` the list pins, at the list's SHA-256
     /// and size.
     #[test]
     fn an_install_takes_only_the_sums_the_list_pins() {

@@ -1,6 +1,6 @@
 # HoriCrack: tests on every push and pull request; a tag `launcher@1.2.3` builds the
-# launcher for Windows (x64 with its installer, and ARM64), Linux and macOS, signs the checksums and publishes them
-# as a GitHub release, which launchers already installed update themselves from.
+# launcher for Windows (x64 with its installer, and ARM64), Linux and macOS, publishes SHA256SUMS
+# and a GitHub release, which launchers already installed update themselves from.
 name: launcher
 
 on:
@@ -135,8 +135,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.name == 'windows'
         with:
-          name: Horizon-Offline-Launcher-Setup.exe
-          path: dist/Horizon-Offline-Launcher-Setup.exe
+          name: HoriCrack-Setup.exe
+          path: dist/HoriCrack-Setup.exe
 
   release:
     needs: [test, build]
@@ -144,22 +144,19 @@ jobs:
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/launcher@') && needs.test.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Sign the checksums (SHA256SUMS, SHA256SUMS.sig)
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+      - name: Publish SHA256SUMS for the launcher's self-update
         run: |
-          [[ -n "$RELEASE_SIGNING_KEY" ]] || { echo "::error::The RELEASE_SIGNING_KEY secret is not set"; exit 1; }
-          bash tools/ci/sign_release.sh "$GITHUB_REF_NAME" dist/*
-      - uses: dtolnay/rust-toolchain@stable
-      - name: The signature, checked as launchers check it
-        run: cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$GITHUB_REF_NAME" dist
+          cd dist
+          sha256sum * | grep -v '  SHA256SUMS$' > SHA256SUMS.new
+          mv SHA256SUMS.new SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           name: HoriCrack ${{ github.ref_name }}
