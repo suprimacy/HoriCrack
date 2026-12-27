@@ -122,3 +122,76 @@ fn forgetting_a_name_drops_its_files() {
     forget(&dir, "Alex");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn the_turned_view_shows_the_faces_the_turn_puts_toward_it() {
+    let mut skin = image::RgbaImage::from_pixel(64, 64, image::Rgba([0, 0, 0, 0]));
+    let paint = |skin: &mut image::RgbaImage, x: u32, y: u32, c: [u8; 4]| {
+        for dy in 0..8 {
+            for dx in 0..8 {
+                skin.put_pixel(x + dx, y + dy, image::Rgba(c));
+            }
+        }
+    };
+    // The head's faces, one colour each: front red, back blue, right side green.
+    paint(&mut skin, 8, 8, [255, 0, 0, 255]);
+    paint(&mut skin, 24, 8, [0, 0, 255, 255]);
+    paint(&mut skin, 16, 0, [255, 255, 0, 255]); // cover the underside too
+    paint(&mut skin, 0, 8, [0, 255, 0, 255]);
+    // Shading changes a face's brightness, so a colour is recognised by its channels.
+    let near = |picture: &[[u8; 4]], want: [u8; 4]| {
+        picture
+            .iter()
+            .filter(|p| {
+                p[3] > 0
+                    && (0..3).all(|i| {
+                        if want[i] > 0 {
+                            p[i] > 100 && p[i] >= p[(i + 1) % 3] && p[i] >= p[(i + 2) % 3]
+                        } else {
+                            p[i] < 30
+                        }
+                    })
+            })
+            .count()
+    };
+    // Facing the viewer: only its front.
+    let (facing, ..) = turn(&skin, None, Model::Classic, 0., 0.);
+    assert!(near(&facing, [255, 0, 0, 255]) > 0, "the front shows");
+    assert!(near(&facing, [0, 255, 0, 255]) < 50, "the side is edge-on");
+    assert!(near(&facing, [0, 0, 255, 255]) < 50, "the back is hidden");
+    // Turned a quarter, the right side shows and the front hides.
+    let (turned, ..) = turn(&skin, None, Model::Classic, std::f32::consts::FRAC_PI_2, 0.);
+    assert!(near(&turned, [0, 255, 0, 255]) > 0, "the side shows");
+    assert!(near(&turned, [255, 0, 0, 255]) < 20, "the front hides");
+    // Turned halfway, the back shows.
+    let (back, ..) = turn(&skin, None, Model::Classic, std::f32::consts::PI, 0.);
+    assert!(near(&back, [0, 0, 255, 255]) > 0, "the back shows");
+    assert!(near(&back, [255, 0, 0, 255]) < 20, "the front hides");
+}
+
+#[test]
+fn the_cape_drapes_behind_and_shows_from_the_back() {
+    let skin = image::RgbaImage::from_pixel(64, 64, image::Rgba([20, 20, 20, 255]));
+    let cape = image::RgbaImage::from_pixel(64, 32, image::Rgba([220, 0, 180, 255]));
+    let magenta = |picture: &[[u8; 4]]| {
+        picture
+            .iter()
+            .filter(|p| p[3] > 0 && p[0] > 100 && p[2] > 100 && p[1] < 60)
+            .count()
+    };
+    let (front, ..) = turn(&skin, Some(&cape), Model::Classic, 0., 0.);
+    let (side, ..) = turn(
+        &skin,
+        Some(&cape),
+        Model::Classic,
+        std::f32::consts::FRAC_PI_2,
+        0.,
+    );
+    let (back, ..) = turn(&skin, Some(&cape), Model::Classic, std::f32::consts::PI, 0.);
+    assert!(magenta(&back) > 100, "the cape covers the back");
+    assert!(
+        magenta(&front) < magenta(&back),
+        "the cape is behind the body"
+    );
+    assert!(magenta(&side) > 20, "the cape has thickness from the side");
+}

@@ -313,6 +313,26 @@ pub fn forget_official(home: &Path) -> Result<(), String> {
     }
 }
 
+/// Keeps the official server out for good: removes the entry and leaves the marker naming
+/// `address`. The game reads that same marker at start and takes it as already offered, so it
+/// never adds the server back — not even after the player deletes it in-game.
+pub fn suppress_official(home: &Path, address: &str) -> Result<(), String> {
+    let address = address.trim();
+    if address.is_empty() {
+        return forget_official(home);
+    }
+    let marker = home.join(OFFICIAL_MARKER);
+    let offered = fs::read_to_string(&marker).unwrap_or_default();
+    if let Some(mut list) = List::read(home) {
+        let mut changed = list.remove_address(offered.trim());
+        changed |= list.remove_address(address);
+        if changed {
+            list.save(home)?;
+        }
+    }
+    fs::write(marker, format!("{address}\n")).map_err(|e| e.to_string())
+}
+
 /// A shown entry as a [`Server`], its picture made small.
 fn server(e: &Compound) -> Server {
     Server {

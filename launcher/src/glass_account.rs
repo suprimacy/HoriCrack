@@ -7,6 +7,7 @@
 use super::*;
 use crate::glass_ui::{self as ui, white, Tone};
 use crate::servers_page::Field;
+use gpui::img;
 use horizon_theme::glass::{ink, radius};
 
 impl Launcher {
@@ -148,7 +149,7 @@ impl Launcher {
                     ),
             );
         }
-        chips.child(
+        let panel = chips.child(
             div()
                 .flex()
                 .items_center()
@@ -165,6 +166,205 @@ impl Launcher {
                             cx.notify();
                         })),
                 ),
-        )
+        );
+        panel
+    }
+
+    /// The look of the offline name that plays: preview, skin and cape pickers, arm model.
+    pub(super) fn look_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let account::Player::Offline(name) = self.accounts.player() else {
+            return div().child(
+                ui::text(13., FontWeight::NORMAL, 0.6)
+                    .child(tr("Add an offline name to dress it.")),
+            );
+        };
+        let look = self.accounts.look(&name);
+        let (skin_file, cape_file) =
+            horizon_launcher::skins::files(&horizon_launcher::skins::dir(), &name);
+        let (skin, cape) = (skin_file.is_file(), cape_file.is_file());
+        let (pick_skin, pick_cape, model_of, forgot) =
+            (name.clone(), name.clone(), name.clone(), name.clone());
+        let (dl_skin, dl_cape) = (name.clone(), name.clone());
+        let controls = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(440.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        ui::quiet("look-skin", tr("Skin…"), 32., &t).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.choose_look(pick_skin.clone(), false, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        ui::quiet("look-cape", tr("Cape…"), 32., &t).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.choose_look(pick_cape.clone(), true, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        ui::quiet(
+                            "look-model",
+                            match look.model {
+                                horizon_launcher::skins::Model::Slim => tr("Slim arms"),
+                                horizon_launcher::skins::Model::Classic => tr("Classic arms"),
+                            },
+                            32.,
+                            &t,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.flip_look_model(&model_of, cx),
+                        )),
+                    )
+                    .when(skin || cape, |d| {
+                        d.child(
+                            ui::quiet("look-forget", tr("Forget look"), 32., &t).on_click(
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.forget_look(&forgot, cx)
+                                }),
+                            ),
+                        )
+                    })
+                    .child(
+                        ui::text(12., FontWeight::NORMAL, 0.5).child(match (skin, cape) {
+                            (true, true) => tr("Skin and cape set."),
+                            (true, false) => tr("Skin set."),
+                            (false, true) => tr("Cape set."),
+                            (false, false) => tr("No skin or cape yet."),
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(self.field(Field::SkinUrl, tr("Paste a skin or cape link"), 240., cx))
+                    .child(
+                        ui::quiet("look-dl-skin", tr("Download skin"), 30., &t).on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.download_look(dl_skin.clone(), false, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        ui::quiet("look-dl-cape", tr("Download cape"), 30., &t).on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.download_look(dl_cape.clone(), true, cx)
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(self.field(Field::SkinName, tr("A Minecraft player's name"), 240., cx))
+                    .child(ui::quiet("look-find", tr("Find skin"), 30., &t).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.look_up_player(cx)),
+                    )),
+            )
+            .children(self.look_note.clone().map(|note| {
+                ui::text(12., FontWeight::NORMAL, 0.5)
+                    .text_color(t.danger)
+                    .child(note)
+            }));
+        // The 3D view in its box: drag it with the mouse button held to turn it.
+        let cape_png = std::fs::read(&cape_file)
+            .ok()
+            .and_then(|bytes| horizon_launcher::skins::read_cape(&bytes).ok());
+        let preview = std::fs::read(&skin_file)
+            .ok()
+            .and_then(|bytes| horizon_launcher::skins::read_skin(&bytes).ok())
+            .map(|png| {
+                let (texels, w, h) = horizon_launcher::skins::turn(
+                    &png,
+                    cape_png.as_ref(),
+                    look.model,
+                    self.look_angle,
+                    self.look_pitch,
+                );
+                (
+                    art::bake(&texels, w as usize, h as usize, 1., self.scale),
+                    w,
+                    h,
+                )
+            });
+        // Dragging turns the view left/right and up/down, past the box's edge.
+        let this = cx.entity().downgrade();
+        window.on_mouse_event({
+            let this = this.clone();
+            move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                if !phase.capture() {
+                    return;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    let Some(last) = this.look_cursor else {
+                        return;
+                    };
+                    if ev.pressed_button != Some(gpui::MouseButton::Left) {
+                        this.look_cursor = None;
+                        cx.notify();
+                        return;
+                    }
+                    let (x, y) = (f32::from(ev.position.x), f32::from(ev.position.y));
+                    this.look_angle += (x - last.0) * 0.035;
+                    this.look_pitch = (this.look_pitch + (y - last.1) * 0.025).clamp(-1.25, 1.25);
+                    this.look_cursor = Some((x, y));
+                    cx.notify();
+                });
+            }
+        });
+        window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, _, cx| {
+            if !phase.capture() || ev.button != gpui::MouseButton::Left {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.look_cursor.take().is_some() {
+                    cx.notify();
+                }
+            });
+        });
+        let mut view = div()
+            .id("look-turn")
+            .flex_none()
+            .w(px(220.))
+            .h(px(280.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::PANEL))
+            .border_1()
+            .border_color(white(0.15))
+            .when(self.look_cursor.is_some(), |d| d.cursor_grabbing())
+            .when(self.look_cursor.is_none(), |d| d.cursor_pointer())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.look_cursor =
+                        Some((f32::from(event.position.x), f32::from(event.position.y)));
+                    cx.notify();
+                }),
+            );
+        if let Some((preview, w, h)) = preview {
+            view = view.child(img(preview).w(px(w as f32)).h(px(h as f32)));
+        }
+        div()
+            .flex()
+            .gap(px(16.))
+            .items_start()
+            .child(controls)
+            .child(view)
     }
 }

@@ -769,8 +769,7 @@ mod refusal_tests {
         );
         // The patch library's entry module hands its installs to the loader, which passes them
         // to the startup gate before any mod's entries are registered.
-        let template =
-            include_str!("../../../crates/horizon-client/src/native_mod_entry.rs.template");
+        let template = include_str!("../../assets/native_mod_entry.rs.template");
         let installs = template.find("fn installs()").unwrap();
         assert!(template[installs..].find("/* MOD_REDIRECTS */").is_some());
     }

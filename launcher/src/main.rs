@@ -138,6 +138,8 @@ enum Page {
     /// Mods, resource packs and modpacks (imported ones and the browser's).
     Mods,
     Servers,
+    /// The offline name's skin and cape (`glass_account.rs`, `look_panel`).
+    Skin,
     Settings,
 }
 
@@ -152,6 +154,7 @@ impl Page {
             Ok("mods" | "modpacks" | "resourcepacks" | "shaders" | "datapacks") => Page::Mods,
             Ok("servers") => Page::Servers,
             Ok("versions") => Page::Versions,
+            Ok("skin") => Page::Skin,
             Ok("settings") => Page::Settings,
             _ => Page::Play,
         };
@@ -165,11 +168,12 @@ impl Page {
 
     /// Every page, with its name and icon: the top bar shows all but Settings, which has its
     /// own button.
-    const ALL: [(Page, &'static str, &'static str); 5] = [
+    const ALL: [(Page, &'static str, &'static str); 6] = [
         (Page::Play, "Home", "home"),
         (Page::Mods, "Mods", "package"),
         (Page::Servers, "Servers", "server"),
         (Page::Versions, "Versions", "archive"),
+        (Page::Skin, "Skin & cape", "user"),
         (Page::Settings, "Settings", "sliders"),
     ];
 
@@ -460,6 +464,13 @@ struct Launcher {
     menu_closed_at: Option<Point<Pixels>>,
     /// Work the look out again on the next frame (a launcher theme put on or taken off).
     restyle: bool,
+    /// How far the 3D skin preview is turned, in radians (`look_panel`), and where the
+    /// pointer was when the drag began (both axes: left/right and up/down).
+    look_angle: f32,
+    look_pitch: f32,
+    look_cursor: Option<(f32, f32)>,
+    /// Why the last skin or cape download failed, under its row.
+    look_note: Option<String>,
     /// Why the last picture for Home's background was refused.
     background_error: Option<String>,
     /// Settings' data relocation confirmation and the worker's last result.

@@ -82,6 +82,10 @@ pub(super) enum Field {
     AccentHex,
     /// Settings' Account card: the name to add as an offline player (`glass_account.rs`).
     OfflineName,
+    /// Settings' Account card: a skin or cape picture's link to download (`glass_account.rs`).
+    SkinUrl,
+    /// Settings' Account card: a Minecraft player name to take the skin from.
+    SkinName,
     /// A Java instance's own JVM arguments and window size (the instance sheet's Launch).
     JavaArgs,
     WindowWidth,
@@ -1052,6 +1056,8 @@ impl Launcher {
                         f,
                         Field::InstanceModsFilter
                             | Field::ConsoleSearch
+                            | Field::SkinUrl
+                            | Field::SkinName
                             | Field::Motd
                             | Field::Port
                             | Field::Token
@@ -1247,7 +1253,9 @@ impl Launcher {
             | Field::WindowWidth
             | Field::WindowHeight
             | Field::DeleteServer
-            | Field::AccentHex => {}
+            | Field::AccentHex
+            | Field::SkinUrl
+            | Field::SkinName => {}
             Field::PreLaunch | Field::Wrapper | Field::LaunchEnv | Field::PostExit => {
                 self.save_launch()
             }

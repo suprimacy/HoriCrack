@@ -1126,6 +1126,177 @@ impl Launcher {
         })
         .detach();
     }
+
+    /// Picks an offline name's skin (or cape) PNG, and turns it on for that name.
+    pub(crate) fn choose_look(&mut self, name: String, cape: bool, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(mut paths))) = paths.await {
+                if let Some(path) = paths.pop() {
+                    let _ = this.update(cx, |this, cx| {
+                        let mut accounts = Accounts::load();
+                        let result = horizon_launcher::skins::keep(
+                            &horizon_launcher::skins::dir(),
+                            &name,
+                            &path,
+                            cape,
+                        );
+                        match result.and_then(|()| {
+                            let look = accounts.looks.entry(name.to_ascii_lowercase()).or_default();
+                            if cape {
+                                look.cape = true;
+                            } else {
+                                look.skin = true;
+                            }
+                            accounts.save()
+                        }) {
+                            Ok(()) => this.accounts = Accounts::load(),
+                            Err(e) => eprintln!("Horizon: the look is not saved: {e}"),
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Switches an offline name's arm model between classic and slim.
+    pub(crate) fn flip_look_model(&mut self, name: &str, cx: &mut Context<Self>) {
+        let mut accounts = Accounts::load();
+        let look = accounts.looks.entry(name.to_ascii_lowercase()).or_default();
+        look.model = match look.model {
+            horizon_launcher::skins::Model::Classic => horizon_launcher::skins::Model::Slim,
+            horizon_launcher::skins::Model::Slim => horizon_launcher::skins::Model::Classic,
+        };
+        if let Err(e) = accounts.save() {
+            eprintln!("Horizon: the look is not saved: {e}");
+        }
+        self.accounts = accounts;
+        cx.notify();
+    }
+
+    /// Forgets an offline name's skin and cape, files included.
+    pub(crate) fn forget_look(&mut self, name: &str, cx: &mut Context<Self>) {
+        let mut accounts = Accounts::load();
+        accounts.looks.remove(&name.to_ascii_lowercase());
+        if let Err(e) = accounts.save() {
+            eprintln!("Horizon: the look is not saved: {e}");
+        }
+        horizon_launcher::skins::forget(&horizon_launcher::skins::dir(), name);
+        self.accounts = accounts;
+        cx.notify();
+    }
+
+    /// Downloads a skin (or cape) picture from the link in the field, for an offline name.
+    pub(crate) fn download_look(&mut self, name: String, cape: bool, cx: &mut Context<Self>) {
+        let url = self
+            .servers
+            .value(crate::servers_page::Field::SkinUrl)
+            .trim()
+            .to_string();
+        if url.is_empty() {
+            return;
+        }
+        let dir = horizon_launcher::skins::dir();
+        let asked = name.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { horizon_launcher::skins::download(&dir, &asked, &url, cape) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        let mut accounts = Accounts::load();
+                        let look = accounts.looks.entry(name.to_ascii_lowercase()).or_default();
+                        if cape {
+                            look.cape = true;
+                        } else {
+                            look.skin = true;
+                        }
+                        match accounts.save() {
+                            Ok(()) => {
+                                this.accounts = Accounts::load();
+                                this.look_note = None;
+                                this.servers
+                                    .text(crate::servers_page::Field::SkinUrl)
+                                    .set(String::new());
+                            }
+                            Err(e) => this.look_note = Some(format!("Not saved: {e}")),
+                        }
+                    }
+                    Err(e) => this.look_note = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    /// Finds a Minecraft player by name and takes their skin and cape, for the offline name
+    /// that plays (Mojang's public profile APIs, what skin sites show).
+    pub(crate) fn look_up_player(&mut self, cx: &mut Context<Self>) {
+        let asked = self
+            .servers
+            .value(crate::servers_page::Field::SkinName)
+            .trim()
+            .to_string();
+        if asked.is_empty() {
+            return;
+        }
+        let account::Player::Offline(playing) = self.accounts.player() else {
+            self.look_note = Some("Add an offline name first.".into());
+            return;
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { horizon_launcher::skins::from_name(&asked) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok((skin, cape)) => {
+                        let dir = horizon_launcher::skins::dir();
+                        let files =
+                            horizon_launcher::skins::keep_bytes(&dir, &playing, &skin, false)
+                                .and_then(|()| match &cape {
+                                    Some(cape) => horizon_launcher::skins::keep_bytes(
+                                        &dir, &playing, cape, true,
+                                    ),
+                                    None => Ok(()),
+                                });
+                        match files {
+                            Ok(()) => {
+                                let mut accounts = Accounts::load();
+                                let look = accounts
+                                    .looks
+                                    .entry(playing.to_ascii_lowercase())
+                                    .or_default();
+                                look.skin = true;
+                                look.cape |= cape.is_some();
+                                match accounts.save() {
+                                    Ok(()) => {
+                                        this.accounts = Accounts::load();
+                                        this.look_note = None;
+                                    }
+                                    Err(e) => this.look_note = Some(format!("Not saved: {e}")),
+                                }
+                            }
+                            Err(e) => this.look_note = Some(e),
+                        }
+                    }
+                    Err(e) => this.look_note = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// How often the window looks whether a token is due for its renewal ahead of Play.

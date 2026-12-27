@@ -41,15 +41,38 @@ pub const GET_THE_GAME: GetTheGame = GetTheGame {
     button: "horizon.get_the_game.button",
 };
 
-/// At the start of a player's game: the official server into the list in `game_dir` and the
-/// withdrawn partner server out of it, a failure only logged.
+/// At the start of a player's game: this fork offers no official server, so the one an earlier
+/// build added is taken out (once), and the withdrawn partner server too. A failure only logged.
 pub fn update(game_dir: &Path) {
-    if let Err(e) = add_official_server(game_dir) {
-        log::warn!("could not add the official server to servers.dat: {e}");
+    if let Err(e) = withdraw_official_server(game_dir) {
+        log::warn!("could not take the official server out of servers.dat: {e}");
     }
     if let Err(e) = withdraw_partner_servers(game_dir) {
         log::warn!("could not take the withdrawn partner server out of servers.dat: {e}");
     }
+}
+
+/// Takes the official server out of the list in `game_dir` and forgets it was offered: the
+/// address its marker names, the current one, and the earlier ones. Nothing without a marker,
+/// so a server the player adds back is theirs.
+pub fn withdraw_official_server(game_dir: &Path) -> std::io::Result<()> {
+    let marker = game_dir.join(OFFICIAL_MARKER);
+    let offered = match std::fs::read_to_string(&marker) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut addresses = vec![offered.trim().to_owned(), OFFICIAL_SERVER.1.to_owned()];
+    addresses.extend(
+        horizon_addresses::OFFICIAL_SERVER_PREVIOUS
+            .iter()
+            .map(|a| (*a).to_owned()),
+    );
+    let _guard = servers::lock();
+    servers::remove_where(&game_dir.join("servers.dat"), |_, ip| {
+        addresses.iter().any(|a| address_key(a) == address_key(ip))
+    })?;
+    std::fs::remove_file(marker)
 }
 
 /// Horizon's official survival server: a name and an address like any entry.
@@ -291,6 +314,37 @@ mod tests {
         offered_before(&[ServerEntry::new("Test", "horizon.bunchy7s.dev:25570")]);
         add_official_server(&dir).unwrap();
         assert_eq!(ips(), ["horizon.bunchy7s.dev:25570"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_official_server_is_withdrawn_with_its_marker() {
+        let dir = std::env::temp_dir().join(format!("horizon-mp-withdraw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, address) = OFFICIAL_SERVER;
+        let file = dir.join("servers.dat");
+        let marker = dir.join(OFFICIAL_MARKER);
+        servers::save(
+            &file,
+            &[
+                ServerEntry::new("Horizon Official", address),
+                ServerEntry::new("Mine", "127.0.0.1:2"),
+            ],
+        )
+        .unwrap();
+        std::fs::write(&marker, format!("{address}\n")).unwrap();
+        withdraw_official_server(&dir).unwrap();
+        assert_eq!(
+            servers::load(&file)
+                .into_iter()
+                .map(|s| s.ip)
+                .collect::<Vec<_>>(),
+            ["127.0.0.1:2"]
+        );
+        assert!(!marker.exists());
+        // Nothing offered: nothing touched.
+        withdraw_official_server(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

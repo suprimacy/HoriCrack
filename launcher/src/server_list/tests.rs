@@ -248,6 +248,30 @@ fn forgetting_the_official_server_removes_it_once() {
 }
 
 #[test]
+fn suppressing_the_official_server_stops_the_game_adding_it_back() {
+    let home = scratch("suppress-official");
+    let mut list = List::load(&home);
+    list.add(OFFICIAL_NAME, OFFICIAL_ADDRESS).unwrap();
+    list.add("Friends", "friends.example").unwrap();
+    list.save(&home).unwrap();
+    let _ = fs::remove_file(home.join(OFFICIAL_MARKER));
+    // The game would see no marker and put it back; suppression takes it out and marks it.
+    suppress_official(&home, OFFICIAL_ADDRESS).unwrap();
+    assert_eq!(ips(&home), ["friends.example"]);
+    assert_eq!(
+        fs::read_to_string(home.join(OFFICIAL_MARKER)).unwrap(),
+        format!("{OFFICIAL_ADDRESS}\n")
+    );
+    // A game start (and the launcher's own add_official) sees the marker and adds nothing.
+    add_official_default(&home).unwrap();
+    assert_eq!(ips(&home), ["friends.example"]);
+    // Even after the player deletes it in-game, it stays gone.
+    suppress_official(&home, OFFICIAL_ADDRESS).unwrap();
+    add_official_default(&home).unwrap();
+    assert_eq!(ips(&home), ["friends.example"]);
+}
+
+#[test]
 fn the_official_server_is_put_on_top_once() {
     let (name, address) = (OFFICIAL_NAME, OFFICIAL_ADDRESS);
     // A fresh list: just the official server.

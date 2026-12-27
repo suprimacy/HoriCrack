@@ -70,6 +70,7 @@ impl Render for Launcher {
             Page::Versions => self.versions_page(cx),
             Page::Mods => self.mods_page(cx),
             Page::Servers => self.servers_page(cx),
+            Page::Skin => div().p(px(24.)).child(self.look_panel(window, cx)),
             Page::Settings => self.settings_page(cx),
         };
         // The new page fades in and rises a few pixels, as the website's tabs do (`hzl-pop`).

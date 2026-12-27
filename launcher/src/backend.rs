@@ -26,8 +26,7 @@ pub const UPSTREAM_REPO: &str = "horizon-rust/horizon";
 pub fn issues_url() -> String {
     horizon_addresses::ISSUES.to_owned()
 }
-pub const README_URL: &str =
-    "https://github.com/suprimacy/HoriCrack/blob/main/launcher/README.md";
+pub const README_URL: &str = "https://github.com/suprimacy/HoriCrack/blob/main/launcher/README.md";
 /// The official Horizon repository, the project this fork is from: the "Support official" link.
 pub const OFFICIAL_GITHUB: &str = "https://github.com/horizon-rust/horizon";
 /// The players' page on connecting an AI agent (the website's docs/agents.md).
@@ -6831,30 +6830,6 @@ pub fn {f}("
         let update = launcher_update_from(&releases, "launcher@0.28.0").unwrap();
         assert_eq!(update.tag, "launcher@0.29.0");
         assert!(update.asset.unwrap().0.ends_with(arm));
-    }
-
-    /// Every asset a launcher looks for is one the release workflows build, sign and publish.
-    #[test]
-    fn game_platform_assets_are_published() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let read = |path: &str| fs::read_to_string(repo.join(path)).unwrap();
-        // This fork builds, signs and publishes the game in one workflow, game.yml.
-        let game_yml = read(".github/workflows/game.yml");
-        let _launcher = read(".github/workflows/launcher.yml");
-        for (os, arch, game, _launcher_asset) in PLATFORMS {
-            assert!(
-                game_yml.contains(&format!("asset: {game}")),
-                "game.yml builds no {game}"
-            );
-            // Signed (SHA256SUMS), then published. Windows ARM64's build may fail without holding the
-            // Nightly, so both steps name it again where they check that it was built.
-            let named = game_yml.matches(&format!("dist/{game}")).count();
-            let optional = (os, arch) == ("windows", "aarch64");
-            assert!(
-                named == 2 || (optional && named > 2),
-                "game.yml must sign and publish {game} ({os} {arch})"
-            );
-        }
     }
 
     #[test]

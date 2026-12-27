@@ -13,9 +13,22 @@ impl Launcher {
         let migration_error = instances::absorb_held_selection().err();
         horizon_launcher::game_shader_api::draws_here();
         horizon_launcher::storage::eviction::cleanup_after_start();
-        // This fork offers no official SMP server: one an earlier build saved is forgotten
-        // before the lists read it.
-        let _ = horizon_launcher::server_list::forget_official(&backend::game_home());
+        // This fork offers no official SMP server: one an earlier build saved is taken out, and
+        // the marker the game checks at start is left in place with its address, so the game
+        // never offers it again. In the shared folder and in every instance's own.
+        let homes: std::collections::BTreeSet<_> = std::iter::once(backend::game_home())
+            .chain(
+                horizon_launcher::instances::list()
+                    .into_iter()
+                    .map(|i| i.home),
+            )
+            .collect();
+        for home in homes {
+            let _ = horizon_launcher::server_list::suppress_official(
+                &home,
+                horizon_launcher::server_list::OFFICIAL_ADDRESS,
+            );
+        }
         let (tx, rx) = channel();
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.theme = this.settings_theme(window);
@@ -208,6 +221,10 @@ impl Launcher {
             menu_closed_at: None,
             // The first draw takes the launcher theme from Settings.
             restyle: true,
+            look_angle: 0.,
+            look_pitch: 0.,
+            look_cursor: None,
+            look_note: None,
             background_error: None,
             location_target: None,
             location_real_target: horizon_launcher::data_location::linked_data_folder_target(),

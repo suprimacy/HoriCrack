@@ -667,8 +667,7 @@ mod tests {
 
     #[test]
     fn generated_main_keeps_mod_order() {
-        let template =
-            include_str!("../../../crates/horizon-client/src/native_mod_entry.rs.template");
+        let template = include_str!("../../assets/native_mod_entry.rs.template");
         let dir = fixture();
         let mut base = horizon_platform::mod_package::Package::read(&dir)
             .unwrap()
